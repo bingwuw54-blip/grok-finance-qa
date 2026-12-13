@@ -61,6 +61,23 @@ Sources:
 Every number in the answer is traceable to chunk 0, and the model did not pull figures
 from the chunks it did not need — which is the behaviour this baseline is meant to test.
 
+A second run on a different question, where the answer sits in a different chunk:
+
+```
+$ python app.py --docs sample_docs --question "What happened to gross margin and why?" --max-tokens 400
+Backend: openrouter | Model: x-ai/grok-4.7
+
+Answer:
+Gross margin declined 120 basis points to 41.8%, mainly on higher input costs for
+specialty alloys in the first three quarters, partially offset by pricing actions
+taken in Q4 [2].
+
+Sources:
+[1] sample_report.md (chunk 1): "ters, partially offset by pricing actions taken in Q4. Operating margin was 14.2% ..."
+[2] sample_report.md (chunk 0): "# Sample Annual Report (SYNTHETIC — fictional company, for demo only) ..."
+[3] sample_report.md (chunk 2): "ly as the new assembly line ramps and input costs normalise. ..."
+```
+
 ## Options
 
 | Flag | Default | Meaning |
