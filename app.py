@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Citation-grounded QA over local documents using the Grok API.
+"""Citation-grounded QA over local documents using a Grok model.
 
-Retrieve top-k chunks with a pure-Python TF-IDF scorer, then ask a Grok model to
-answer only from those chunks and cite them as [1], [2], ...
+Retrieve top-k chunks with a pure-Python TF-IDF scorer, then ask Grok to answer only
+from those chunks and cite them as [1], [2], ...
+
+Two backends, picked automatically from the environment:
+  OPENROUTER_API_KEY -> OpenRouter (https://openrouter.ai/api/v1), model x-ai/grok-4.7
+  XAI_API_KEY        -> xAI       (https://api.x.ai/v1),        model grok-4.7
 """
 
 import argparse
@@ -15,7 +19,18 @@ from pathlib import Path
 
 import requests
 
-API_URL = "https://api.x.ai/v1/chat/completions"
+BACKENDS = {
+    "openrouter": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "env": "OPENROUTER_API_KEY",
+        "model": "x-ai/grok-4.7",
+    },
+    "xai": {
+        "url": "https://api.x.ai/v1/chat/completions",
+        "env": "XAI_API_KEY",
+        "model": "grok-4.7",
+    },
+}
 WORD_RE = re.compile(r"[a-z0-9]+")
 
 
@@ -98,17 +113,32 @@ def build_prompt(question: str, contexts: list[dict]) -> list[dict]:
     ]
 
 
-def ask_grok(messages: list[dict], model: str) -> str:
-    api_key = os.environ.get("XAI_API_KEY")
-    if not api_key:
-        sys.exit("XAI_API_KEY is not set. Export it or load it from .env first.")
+def resolve_backend() -> tuple[str, str, str]:
+    """Return (name, url, model) for the first backend whose API key is set."""
+    for name, cfg in BACKENDS.items():
+        key = os.environ.get(cfg["env"])
+        if key:
+            return name, cfg["url"], cfg["model"]
+    sys.exit(
+        "No API key found. Set OPENROUTER_API_KEY or XAI_API_KEY "
+        "(export it, or load it from .env)."
+    )
+
+
+def ask_grok(messages: list[dict], url: str, model: str, api_key: str, max_tokens: int) -> str:
     response = requests.post(
-        API_URL,
+        url,
         headers={"Authorization": f"Bearer {api_key}"},
-        json={"model": model, "messages": messages, "temperature": 0},
+        json={
+            "model": model,
+            "messages": messages,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+        },
         timeout=120,
     )
-    response.raise_for_status()
+    if response.status_code != 200:
+        sys.exit(f"API error {response.status_code}: {response.text[:500]}")
     return response.json()["choices"][0]["message"]["content"]
 
 
@@ -117,7 +147,8 @@ def main() -> None:
     parser.add_argument("--docs", default="sample_docs", help="directory with .md/.txt files")
     parser.add_argument("--question", required=True)
     parser.add_argument("--top-k", type=int, default=4)
-    parser.add_argument("--model", default="grok-4.7")
+    parser.add_argument("--model", default=None, help="override the backend's default model")
+    parser.add_argument("--max-tokens", type=int, default=600, help="cap on answer length")
     parser.add_argument("--chunk-size", type=int, default=800)
     parser.add_argument("--overlap", type=int, default=120)
     parser.add_argument("--dry-run", action="store_true", help="skip the API call")
@@ -133,7 +164,13 @@ def main() -> None:
             print(c["text"][:300], "...\n")
         return
 
-    answer = ask_grok(build_prompt(args.question, contexts), args.model)
+    name, url, default_model = resolve_backend()
+    model = args.model or default_model
+    api_key = os.environ[BACKENDS[name]["env"]]
+    print(f"Backend: {name} | Model: {model}\n")
+    answer = ask_grok(
+        build_prompt(args.question, contexts), url, model, api_key, args.max_tokens
+    )
     print("Answer:\n" + answer.strip() + "\n")
     print("Sources:")
     for i, c in enumerate(contexts, start=1):
